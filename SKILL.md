@@ -10,7 +10,14 @@ description: >-
 
 # CCG (Claude · Codex · Gemini): Universal Multi-Model Workflow
 
-This skill turns **any** coding or chat agent into a disciplined multi-model team (`ccg`) by orchestrating your Magpie Gateway groups (`group/plan-review` and `group/code-pro`) without extra CLI dependencies.
+This skill turns **any** coding or chat agent into a disciplined multi-model team (`ccg`) by orchestrating your 4 Magpie Gateway role groups (`group/planner`, `group/gemini`, `group/coder`, `group/reviewer`) without extra CLI dependencies.
+
+## Role Mapping (4 组角色分工)
+
+- **Planner (`group/planner`)**: 主控 / 架构编排（Pre-Mortem 风险预演与整体方案设计）
+- **Frontend (`group/gemini`)**: 前端组件、页面交互、样式与 UI 实现（`frontend` 模式或 `consult --role frontend`）
+- **Coder (`group/coder`)**: 后端接口、业务逻辑与主力编码（`debate` / `consult --role coder`）
+- **Reviewer (`group/reviewer`)**: 独立代码审查，输出 `[Blocker]` / `[Concern]` / `[Nit]`（`review` 模式）
 
 ## 0. Fast-Path Threshold (简单任务免互博规则)
 
@@ -26,8 +33,8 @@ To avoid wasting quota and latency on trivial edits:
 
 ### Phase 2: Multi-Model Debate & Plan Gate (CCG 多模型互博定方案)
 Run the CCG script in **`debate`** mode so two adversarial engineering perspectives analyze the task and cross-critique each other:
-- **Architect (`group/plan-review` — Claude/Gemini perspective)**: Runs a Pre-Mortem (assumes the change will fail in production and hunts for architectural flaws, edge cases, security risks, and state bugs).
-- **Engineer (`group/code-pro` — Codex/GPT perspective)**: Designs the simplest, minimal-diff, concrete step-by-step implementation and pushes back against over-engineering.
+- **Architect (`group/planner` — Fable/Neon/Opus perspective)**: Runs a Pre-Mortem (assumes the change will fail in production and hunts for architectural flaws, edge cases, security risks, and state bugs).
+- **Engineer (`group/coder` — Sol/Astra perspective)**: Designs the simplest, minimal-diff, concrete step-by-step implementation and pushes back against over-engineering.
 
 **Windows (PowerShell):**
 ```powershell
@@ -47,17 +54,17 @@ After reading the debate output:
 2. Synthesize **one** clear, jargon-free Step-by-Step implementation plan in Chinese (files to touch, key logic, risks mitigated, and verification commands).
 3. **HARD STOP**: Present the plan and ask the user to confirm (e.g., `"确认按此方案开始修改吗？"`) before editing any files.
 
-### Phase 3: Incremental Coding (常规主力编码)
+### Phase 3: Incremental Coding (前后端分派与增量编码)
 Once the user approves:
-1. Implement changes in small, verified steps (avoid oversized single tool-call payloads).
-2. Run relevant tests, syntax checks, or smoke checks immediately after edits.
-3. If you hit a tricky bug or design fork mid-way, run `consult` mode for a quick second opinion:
-   - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode consult -Prompt "<SPECIFIC_QUESTION>"`
-   - macOS/Linux: `python3 "<SKILL_DIR>/scripts/ccg.py" consult --prompt "<SPECIFIC_QUESTION>"`
+1. **Frontend tasks** → call `frontend` mode (`group/gemini`) for UI/component implementation, then write and verify locally:
+   - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode frontend -Prompt "<FRONTEND_TASK>" [-ContextFile "<FILE_1>"]`
+   - macOS/Linux: `python3 "<SKILL_DIR>/scripts/ccg.py" frontend --prompt "<FRONTEND_TASK>" [--context-file "<FILE_1>"]`
+2. **Backend / core logic** → call `consult --role coder` (`group/coder`, or `-Role coder` in PowerShell) when delegating or double-checking backend implementation, then apply changes in small, verified steps and run tests immediately.
+3. For any other role consultation, pass `--role planner|frontend|coder|reviewer` (or `-Role` in PowerShell).
 
-### Phase 4: Senior Diff Review (CCG 高级模型最终审核)
+### Phase 4: Senior Diff Review (CCG 独立审查)
 Before declaring completion on non-trivial code changes:
-1. Run `review` mode to send `git diff` **plus newly created untracked files** (or explicit `-ContextFile` / `--context-file`) to `group/plan-review`:
+1. Run `review` mode to send `git diff` **plus newly created untracked files** (or explicit `-ContextFile` / `--context-file`) to `group/reviewer`:
    - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode review [-RepoPath "<REPO_DIR>"] [-ContextFile "<FILE_1>","<FILE_2>"]`
    - macOS/Linux: `python3 "<SKILL_DIR>/scripts/ccg.py" review [--repo "<REPO_DIR>"] [--context-file "<FILE_1>" "<FILE_2>"]`
 2. Triage findings:
@@ -76,8 +83,10 @@ Scripts read endpoint & key in this precedence order (no secrets are stored in t
 {
   "baseUrl": "http://10.89.10.199:3425/v1",
   "apiKey": "YOUR_GATEWAY_KEY",
-  "planModel": "group/plan-review",
-  "codeModel": "group/code-pro",
+  "planModel": "group/planner",
+  "frontendModel": "group/gemini",
+  "codeModel": "group/coder",
+  "reviewModel": "group/reviewer",
   "timeoutSec": 120
 }
 ```

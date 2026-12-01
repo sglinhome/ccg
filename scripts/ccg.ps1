@@ -5,12 +5,14 @@
 #>
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("debate", "review", "consult")]
+    [ValidateSet("debate", "frontend", "review", "consult")]
     [string]$Mode,
 
     [string]$Prompt = "",
     [string[]]$ContextFile = @(),
     [string]$RepoPath = "",
+    [ValidateSet("planner", "frontend", "coder", "reviewer")]
+    [string]$Role = "planner",
     [ValidateSet(1, 2)]
     [int]$Rounds = 2,
     [string]$BaseUrl = "",
@@ -26,11 +28,13 @@ $OutputEncoding           = $utf8NoBom
 
 function Get-CouncilConfig {
     $cfg = @{
-        baseUrl    = "http://10.89.10.199:3425/v1"
-        apiKey     = ""
-        planModel  = "group/plan-review"
-        codeModel  = "group/code-pro"
-        timeoutSec = 120
+        baseUrl       = "http://10.89.10.199:3425/v1"
+        apiKey        = ""
+        planModel     = "group/planner"
+        frontendModel = "group/gemini"
+        codeModel     = "group/coder"
+        reviewModel   = "group/reviewer"
+        timeoutSec    = 120
     }
     $cfgPath = Join-Path $env:USERPROFILE ".ccg.json"
     if (-not (Test-Path $cfgPath)) {
@@ -38,7 +42,7 @@ function Get-CouncilConfig {
     }
     if (Test-Path $cfgPath) {
         $raw = [System.IO.File]::ReadAllText($cfgPath, $utf8NoBom) | ConvertFrom-Json
-        foreach ($k in @("baseUrl", "apiKey", "planModel", "codeModel", "timeoutSec")) {
+        foreach ($k in @("baseUrl", "apiKey", "planModel", "frontendModel", "codeModel", "reviewModel", "timeoutSec")) {
             if ($null -ne $raw.$k -and "$($raw.$k)" -ne "") { $cfg[$k] = $raw.$k }
         }
     }
@@ -340,6 +344,17 @@ try {
             Write-Output "(model: $($r2[1].Model))`n$($r2[1].Text)`n"
         }
     }
+    elseif ($Mode -eq "frontend") {
+        if (-not $Prompt) { throw "-Prompt is required for frontend mode." }
+        $feSys = "You are the Frontend Specialist (Gemini) in the CCG team. Design clean, accessible, responsive UI components and client-side state/interactions matching the project's existing stack and conventions. Respond in Chinese."
+        $userMsg = $Prompt + $(if ($ctx) { "`n`n## Context`n$ctx" } else { "" })
+        $r = Invoke-ParallelChats -Cfg $cfg -Calls @(
+            @{ Label = "Frontend"; Model = $cfg.frontendModel; System = $feSys; User = $userMsg }
+        )
+        Write-Output "=== Frontend Specialist (Gemini) ==="
+        Write-Output "(model: $($r[0].Model))`n$($r[0].Text)`n"
+        if (-not $r[0].Ok) { exit 1 }
+    }
     elseif ($Mode -eq "review") {
         $diffText = if ($RepoPath) { Get-GitDiffText -Repo $RepoPath } else { "" }
         $revSys = "You are a strict Senior Code Reviewer. Audit the changes (both tracked diffs and newly created files) for bugs, security issues, missing edge cases, encoding/concurrency traps, and regressions. Categorize every finding strictly as [Blocker], [Concern], or [Nit] with exact file/line references. If clean, state LGTM. Respond in Chinese."
@@ -350,7 +365,7 @@ try {
         if ($parts.Count -eq 0) { throw "Review requires -RepoPath, -ContextFile, or -Prompt." }
 
         $r = Invoke-ParallelChats -Cfg $cfg -Calls @(
-            @{ Label = "Reviewer"; Model = $cfg.planModel; System = $revSys; User = ($parts -join "`n`n") }
+            @{ Label = "Reviewer"; Model = $cfg.reviewModel; System = $revSys; User = ($parts -join "`n`n") }
         )
         Write-Output "=== Senior Diff Review ==="
         Write-Output "(model: $($r[0].Model))`n$($r[0].Text)`n"
@@ -358,12 +373,19 @@ try {
     }
     elseif ($Mode -eq "consult") {
         if (-not $Prompt) { throw "-Prompt is required for consult mode." }
+        $roleMap = @{
+            planner  = $cfg.planModel
+            frontend = $cfg.frontendModel
+            coder    = $cfg.codeModel
+            reviewer = $cfg.reviewModel
+        }
+        $targetModel = $roleMap[$Role]
         $conSys = "You are a Senior Technical Advisor. Give a direct, grounded, pragmatic recommendation and point out pitfalls to avoid. Respond in Chinese."
         $userMsg = $Prompt + $(if ($ctx) { "`n`n## Context`n$ctx" } else { "" })
         $r = Invoke-ParallelChats -Cfg $cfg -Calls @(
-            @{ Label = "Advisor"; Model = $cfg.planModel; System = $conSys; User = $userMsg }
+            @{ Label = "Advisor"; Model = $targetModel; System = $conSys; User = $userMsg }
         )
-        Write-Output "=== Technical Advisor ==="
+        Write-Output "=== Technical Advisor ($Role) ==="
         Write-Output "(model: $($r[0].Model))`n$($r[0].Text)`n"
         if (-not $r[0].Ok) { exit 1 }
     }

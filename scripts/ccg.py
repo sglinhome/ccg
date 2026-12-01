@@ -30,8 +30,10 @@ def load_config(args):
     cfg = {
         "baseUrl": "http://10.89.10.199:3425/v1",
         "apiKey": "",
-        "planModel": "group/plan-review",
-        "codeModel": "group/code-pro",
+        "planModel": "group/planner",
+        "frontendModel": "group/gemini",
+        "codeModel": "group/coder",
+        "reviewModel": "group/reviewer",
         "timeoutSec": 120,
     }
     cfg_path = Path.home() / ".ccg.json"
@@ -333,30 +335,54 @@ def run_review(cfg, prompt, context, repo_path):
     if not parts:
         raise RuntimeError("Review requires --repo, --context-file, or --prompt.")
 
-    res = call_model(cfg, cfg["planModel"], rev_sys, "\n\n".join(parts))
+    res = call_model(cfg, cfg["reviewModel"], rev_sys, "\n\n".join(parts))
     print("=== Senior Diff Review ===")
     print(f"(model: {res['model']})\n{res['text']}\n")
     return res["ok"]
 
 
-def run_consult(cfg, prompt, context):
+def resolve_role_model(cfg, role):
+    mapping = {
+        "planner": cfg["planModel"],
+        "frontend": cfg["frontendModel"],
+        "coder": cfg["codeModel"],
+        "reviewer": cfg["reviewModel"],
+    }
+    return mapping.get(role or "planner", cfg["planModel"])
+
+
+def run_frontend(cfg, prompt, context):
+    fe_sys = (
+        "You are the Frontend Specialist (Gemini) in the CCG team. "
+        "Design clean, accessible, responsive UI components and client-side state/interactions "
+        "matching the project's existing stack and conventions. Respond in Chinese."
+    )
+    user_msg = prompt + (f"\n\n## Context\n{context}" if context else "")
+    res = call_model(cfg, cfg["frontendModel"], fe_sys, user_msg)
+    print("=== Frontend Specialist (Gemini) ===")
+    print(f"(model: {res['model']})\n{res['text']}\n")
+    return res["ok"]
+
+
+def run_consult(cfg, prompt, context, role="planner"):
     con_sys = (
         "You are a Senior Technical Advisor. Give a direct, grounded, pragmatic recommendation "
         "and point out pitfalls to avoid. Respond in Chinese."
     )
     user_msg = prompt + (f"\n\n## Context\n{context}" if context else "")
-    res = call_model(cfg, cfg["planModel"], con_sys, user_msg)
-    print("=== Technical Advisor ===")
+    res = call_model(cfg, resolve_role_model(cfg, role), con_sys, user_msg)
+    print(f"=== Technical Advisor ({role}) ===")
     print(f"(model: {res['model']})\n{res['text']}\n")
     return res["ok"]
 
 
 def main():
     parser = argparse.ArgumentParser(description="CCG (Claude-Codex-Gemini) multi-model orchestrator")
-    parser.add_argument("mode", choices=["debate", "review", "consult"])
+    parser.add_argument("mode", choices=["debate", "frontend", "review", "consult"])
     parser.add_argument("--prompt", "-p", default="", help="Task description or question")
     parser.add_argument("--context-file", "-f", nargs="*", default=[], help="Optional context files")
     parser.add_argument("--repo", "-r", default="", help="Git repository path for review mode")
+    parser.add_argument("--role", choices=["planner", "frontend", "coder", "reviewer"], default="planner", help="Role group for consult mode")
     parser.add_argument("--rounds", type=int, default=2, choices=[1, 2], help="Debate rounds (1 or 2)")
     parser.add_argument("--base-url", default="", help="Override Magpie base URL")
     parser.add_argument("--api-key", default="", help="Override Magpie API key (prefer ~/.ccg.json)")
@@ -370,12 +396,16 @@ def main():
             if not args.prompt:
                 raise RuntimeError("--prompt is required for debate mode.")
             ok = run_debate(cfg, args.prompt, context, args.rounds)
+        elif args.mode == "frontend":
+            if not args.prompt:
+                raise RuntimeError("--prompt is required for frontend mode.")
+            ok = run_frontend(cfg, args.prompt, context)
         elif args.mode == "review":
             ok = run_review(cfg, args.prompt, context, args.repo)
         else:
             if not args.prompt:
                 raise RuntimeError("--prompt is required for consult mode.")
-            ok = run_consult(cfg, args.prompt, context)
+            ok = run_consult(cfg, args.prompt, context, args.role)
 
         if not ok:
             sys.exit(1)
