@@ -36,8 +36,10 @@ cat > ~/.ccg.json << 'JSON'
 {
   "baseUrl": "http://10.89.10.199:3425/v1",
   "apiKey": "YOUR_GATEWAY_KEY",
-  "planModel": "group/plan-review",
-  "codeModel": "group/code-pro",
+  "planModel": "group/planner",
+  "frontendModel": "group/gemini",
+  "codeModel": "group/coder",
+  "reviewModel": "group/reviewer",
   "timeoutSec": 120
 }
 JSON

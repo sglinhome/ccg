@@ -23,7 +23,7 @@ $CfgPath = Join-Path $env:USERPROFILE ".ccg.json"
 if (-not (Test-Path $CfgPath)) {
     Write-Output ""
     Write-Output "[ccg] Next step: create $CfgPath with your Magpie Gateway key:"
-    Write-Output '{"baseUrl":"http://10.89.10.199:3425/v1","apiKey":"YOUR_GATEWAY_KEY","planModel":"group/plan-review","codeModel":"group/code-pro","timeoutSec":120}'
+    Write-Output '{"baseUrl":"http://10.89.10.199:3425/v1","apiKey":"YOUR_GATEWAY_KEY","planModel":"group/planner","frontendModel":"group/gemini","codeModel":"group/coder","reviewModel":"group/reviewer","timeoutSec":120}'
 } else {
     Write-Output "[ccg] Found existing $CfgPath"
 }

@@ -1,84 +1,92 @@
 ---
 name: ccg
 description: >-
-  CCG (Claude + Codex + Gemini) universal 4-phase multi-model workflow
-  (Align -> Multi-Model Debate & Plan Gate -> Incremental Coding -> Senior Diff Review)
-  backed by Magpie Gateway. Activate whenever the user mentions "ccg" / "/ccg", wants
-  multiple models to discuss/design a solution, wants a clear plan before editing code,
-  or asks for a senior code review on changes.
+  CCG (Claude · Codex · Gemini) scope-aware multi-model collaboration workflow:
+  align, optionally cross-critique, implement within authorization, and run an
+  independent diff review. Supports both Pi-native Agents presets
+  (Planner / Worker / Reviewer / Advisor) and Standalone Magpie Gateway 4-role
+  groups (group/planner, group/gemini, group/coder, group/reviewer). Activate
+  whenever the user mentions "ccg" / "/ccg", wants multiple perspectives,
+  a verified plan before coding, frontend/backend delegation, or a senior diff review.
 ---
 
-# CCG (Claude · Codex · Gemini): Universal Multi-Model Workflow
+# CCG v2：按任务范围协作的多模型工作流
 
-This skill turns **any** coding or chat agent into a disciplined multi-model team (`ccg`) by orchestrating your 4 Magpie Gateway role groups (`group/planner`, `group/gemini`, `group/coder`, `group/reviewer`) without extra CLI dependencies.
+CCG 是一套「先对齐、按需交叉评议、小步实施、独立审查」的工程协作规范，支持两种运行模式（**优先适配宿主原生能力**）：
 
-## Role Mapping (4 组角色分工)
+1. **Pi 原生 `Agents` 预设模式（在支持角色预设的 Pi 环境中默认优先）**：
+   沿用用户在 Pi 中预设的 `Planner → Worker → Reviewer`（`Advisor` 按需），主控只负责对齐、派单、冻结范围与汇总，**不另建模型表，也不默认回退到外部 HTTP 脚本**。
+2. **Standalone Magpie Gateway 4 组模式（用于单会话客户端或显式指定 CLI 路径）**：
+   通过 `scripts/ccg.py` / `scripts/ccg.ps1` 编排 Magpie 的 4 个角色路由组：
+   - **Planner (`group/planner`)**：主控 / 架构编排与失败预演（Pre-Mortem）
+   - **Frontend (`group/gemini`)**：前端组件、页面交互与样式（`frontend` 模式 / `consult --role frontend`）
+   - **Coder (`group/coder`)**：后端接口、业务逻辑与工程反驳（`debate` / `consult --role coder`）
+   - **Reviewer (`group/reviewer`)**：独立代码审查，严格分级输出 `[Blocker]` / `[Concern]` / `[Nit]`（`review` 模式）
 
-- **Planner (`group/planner`)**: 主控 / 架构编排（Pre-Mortem 风险预演与整体方案设计）
-- **Frontend (`group/gemini`)**: 前端组件、页面交互、样式与 UI 实现（`frontend` 模式或 `consult --role frontend`）
-- **Coder (`group/coder`)**: 后端接口、业务逻辑与主力编码（`debate` / `consult --role coder`）
-- **Reviewer (`group/reviewer`)**: 独立代码审查，输出 `[Blocker]` / `[Concern]` / `[Nit]`（`review` 模式）
+> 提示：CCG 名称中的 Claude / Codex / Gemini 仅表示角色视角，不构成对上游实际模型家族的背书；提到 `ccg` / `/ccg` 仅代表选用本方法，本身不自动授予修改文件或外发敏感材料的权限。
 
-## 0. Fast-Path Threshold (简单任务免互博规则)
+## 1. 任务分级与调度原则（不机械套流程）
 
-To avoid wasting quota and latency on trivial edits:
-- **Skip Phase 2 (`debate`)** ONLY when the task is a single-file tweak (≤ 20 lines), a plain config/typo edit, a pure factual question, or when the user explicitly says "直接改" (unless the user explicitly invoked `ccg` / `/ccg`).
-- **Run the Full 4-Phase Workflow** whenever the user invokes `ccg` / `/ccg`, or when designing a new feature, refactoring across files, debugging an unclear root cause, or touching security/networking/data schemas.
+| 任务类型 | 推荐流程 |
+| --- | --- |
+| **单纯问答 / 事实核对 / 咨询** | 主控直接基于本地证据回答；需要额外视角且范围已授权时才咨询 `Advisor` / `consult`，不启动全流程。 |
+| **仅规划** | 调度 `Planner`（复杂问题可与 `Coder` / 只分析的 `Worker` 交叉评议），交付清晰计划后停止，不擅自施工。 |
+| **仅审查 / `ccg review`** | 将明确变更范围交给新会话 `Reviewer`（或 `review` 模式），未获修复授权不改代码。 |
+| **简单代码任务** | 单文件小改（约 ≤ 20 行且不涉及安全/网络/数据结构/未知根因）：跳过互博，直接小步实施并验证，必要时做一次 `Reviewer` 审查。 |
+| **大型 / 复杂 / 高风险任务** | 完整 4 阶段：对齐 → `Planner` 与 `Worker/Coder` 交叉评议并冻结方案 → 分派前后端小步施工与验证 → 新会话 `Reviewer` 独立审查。 |
 
-## 1. Strict 4-Phase Protocol
+已明确确认的计划和施工授权持续有效，不反复追问“是否继续”；仅在目标/验收存在实质歧义、范围扩张、发现未授权高风险/不可逆变更或用户指定确认点时暂停确认。
 
-### Phase 1: Align & Clarify (先对齐，再讨论)
-1. Read the relevant files/environment first; never guess paths, schemas, or existing behavior.
-2. If the user's goal, constraints, or acceptance criteria have any ambiguity, ask concise, plain-language questions in Chinese before moving to Phase 2.
+## 2. 角色权限与独立审查边界
 
-### Phase 2: Multi-Model Debate & Plan Gate (CCG 多模型互博定方案)
-Run the CCG script in **`debate`** mode so two adversarial engineering perspectives analyze the task and cross-critique each other:
-- **Architect (`group/planner` — Fable/Neon/Opus perspective)**: Runs a Pre-Mortem (assumes the change will fail in production and hunts for architectural flaws, edge cases, security risks, and state bugs).
-- **Engineer (`group/coder` — Sol/Astra perspective)**: Designs the simplest, minimal-diff, concrete step-by-step implementation and pushes back against over-engineering.
+### 2.1 在 Pi 原生多 Agent 环境中
+- **只读与施工分离**：`Planner`、`Reviewer`、`Advisor` 保持只读工具（`read/grep/find/ls`），不改文件、不跑写命令；真正的代码修改与测试验证交由独立的 `Worker` 会话执行。
+- **交叉评议真实性**：参与评议的 `Worker` 仅作工程反驳（最小改动、边界遗漏、反过度设计），不自行进入施工。两份初稿仅算并行意见，双方互相评议后才称完成交叉评议；单方失败、空回或截断须如实注明降级。
+- **独立审查与身份核验**：`Reviewer` 必须使用新独立会话，施工方不得自审通过。核验实际调度的 provider/model 与施工身份不冲突；持久派单保留运行时强制身份排除，无候选或记录不足时按实报告阻塞，不擅自改链绕过。
 
-**Windows (PowerShell):**
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" `
-  -Mode debate -Prompt "<USER_TASK_AND_CONSTRAINTS>" [-ContextFile "<FILE_1>","<FILE_2>"]
-```
-*(Both `"a.py","b.py"` array syntax and `"a.py,b.py"` comma-separated strings are supported.)*
+### 2.2 在 Standalone Magpie Gateway 模式中
+当宿主没有原生多 Agent 预设，或用户显式指定 CLI/网关路径时，按需调用脚本（Windows 用 `ccg.ps1`，macOS/Linux 用 `ccg.py`）：
 
-**macOS / Linux (Python 3):**
-```bash
-python3 "<SKILL_DIR>/scripts/ccg.py" debate \
-  --prompt "<USER_TASK_AND_CONSTRAINTS>" [--context-file "<FILE_1>" "<FILE_2>"]
-```
+- **Phase 2 方案互博（`Planner` vs `Coder`）**：
+  ```bash
+  python3 "<SKILL_DIR>/scripts/ccg.py" debate -p "<任务与约束>" [-f "<文件1>" "<文件2>"]
+  ```
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode debate -Prompt "<任务与约束>" [-ContextFile "<文件1>","<文件2>"]
+  ```
+  汇总为一份简洁中文步骤计划，**等待用户确认后再改文件**。
+- **Phase 3 前端委托（`Frontend / Gemini`）与技术咨询（按角色）**：
+  ```bash
+  python3 "<SKILL_DIR>/scripts/ccg.py" frontend -p "<前端页面/组件需求>" [-f "<相关文件>"]
+  python3 "<SKILL_DIR>/scripts/ccg.py" consult --role coder -p "<后端实现/排障问题>" [-f "<相关文件>"]
+  ```
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode frontend -Prompt "<前端页面/组件需求>" [-ContextFile "<相关文件>"]
+  powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode consult -Role coder -Prompt "<后端实现/排障问题>" [-ContextFile "<相关文件>"]
+  ```
+- **Phase 4 独立 Diff 审查（`Reviewer`）**：
+  ```bash
+  python3 "<SKILL_DIR>/scripts/ccg.py" review -r "<REPO_DIR>" [-f "<补充文件>"]
+  ```
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode review -RepoPath "<REPO_DIR>" [-ContextFile "<补充文件>"]
+  ```
 
-After reading the debate output:
-1. If `[WARN / DEGRADED]` appears (one side failed all retries), note that only one model responded.
-2. Synthesize **one** clear, jargon-free Step-by-Step implementation plan in Chinese (files to touch, key logic, risks mitigated, and verification commands).
-3. **HARD STOP**: Present the plan and ask the user to confirm (e.g., `"确认按此方案开始修改吗？"`) before editing any files.
+> **HTTP 传输安全**：脚本默认拒绝明文 HTTP；若在受信任的局域网使用 HTTP 网关（如 `http://10.89.10.199:3425/v1`），需显式传入 `--allow-insecure-http` / `-AllowInsecureHttp` 或设置环境变量 `CCG_ALLOW_INSECURE_HTTP=1`。
 
-### Phase 3: Incremental Coding (前后端分派与增量编码)
-Once the user approves:
-1. **Frontend tasks** → call `frontend` mode (`group/gemini`) for UI/component implementation, then write and verify locally:
-   - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode frontend -Prompt "<FRONTEND_TASK>" [-ContextFile "<FILE_1>"]`
-   - macOS/Linux: `python3 "<SKILL_DIR>/scripts/ccg.py" frontend --prompt "<FRONTEND_TASK>" [--context-file "<FILE_1>"]`
-2. **Backend / core logic** → call `consult --role coder` (`group/coder`, or `-Role coder` in PowerShell) when delegating or double-checking backend implementation, then apply changes in small, verified steps and run tests immediately.
-3. For any other role consultation, pass `--role planner|frontend|coder|reviewer` (or `-Role` in PowerShell).
+## 3. 审查结论与交付标准
+- **`[Blocker]`**：必须修复并复测后方可交付。
+- **`[Concern]`**：修复，或向用户明确说明原因、影响与处置方案。
+- **`[Nit]`**：可选优化。
+- 缺少材料、回复空白/截断、调用失败或无明确 `LGTM` 结论时，按不完整/未通过处理，不把降级结果包装成“已通过”。
 
-### Phase 4: Senior Diff Review (CCG 独立审查)
-Before declaring completion on non-trivial code changes:
-1. Run `review` mode to send `git diff` **plus newly created untracked files** (or explicit `-ContextFile` / `--context-file`) to `group/reviewer`:
-   - Windows: `powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>/scripts/ccg.ps1" -Mode review [-RepoPath "<REPO_DIR>"] [-ContextFile "<FILE_1>","<FILE_2>"]`
-   - macOS/Linux: `python3 "<SKILL_DIR>/scripts/ccg.py" review [--repo "<REPO_DIR>"] [--context-file "<FILE_1>" "<FILE_2>"]`
-2. Triage findings:
-   - **`[Blocker]`**: Must fix and re-verify before reporting done.
-   - **`[Concern]`**: Fix or explicitly highlight to the user with rationale.
-   - **`[Nit]`**: Optional polish.
+## 4. 材料与安全边界
+- 发送上下文或 `git diff` 前须核对范围、最小化材料并脱敏，严禁发送 `.env`、私钥、Token、密码或无关用户数据。
+- 脚本内置启发式敏感路径/密钥拦截、符号链接拦截、Git 子模块与工作区竞态检测及长度预算守卫；命中拦截时应缩小范围或脱敏，**不要关闭守卫**。
+- 详细配置优先级、Standalone 限制与离线回归测试方法见同目录 [README.md](README.md)。
 
-## 2. Configuration
+## 5. Standalone 配置（`~/.ccg.json`）
 
-Scripts read endpoint & key in this precedence order (no secrets are stored in this skill):
-1. Environment variables (`MAGPIE_BASE_URL`, `MAGPIE_API_KEY`) or local config `~/.ccg.json` (also supports legacy `~/.magpie-council.json`; chmod `600` on macOS/Linux)
-2. CLI overrides (`-BaseUrl` / `-ApiKey` or `--base-url` / `--api-key`)
-
-`~/.ccg.json` (`%USERPROFILE%\.ccg.json` on Windows):
 ```json
 {
   "baseUrl": "http://10.89.10.199:3425/v1",
@@ -90,3 +98,4 @@ Scripts read endpoint & key in this precedence order (no secrets are stored in t
   "timeoutSec": 120
 }
 ```
+*(macOS/Linux 须 `chmod 600 ~/.ccg.json`；环境变量 `MAGPIE_BASE_URL`、`MAGPIE_API_KEY` 与 CLI 参数可按需覆盖。)*
